@@ -103,9 +103,23 @@ def resolver_operadores(pedidos, usuarios):
     return encontrados, faltan
 
 
-def cargar(path, operadores, resto=False):
+# Desde el 17/11/2026 el SAE exporta Barrio/Cuadrante/Distrito en lugar de Cuadricula/Comisaria/Comuna
+# (y suma "Medio de origen"): se traducen a los nombres viejos para no tocar el resto del script.
+COLUMNAS_NUEVAS = {'Barrio': 'Cuadricula', 'Cuadrante': 'Comisaria', 'Distrito': 'Comuna'}
+
+
+def leer_tabla(path):
     with open(path, encoding='utf-8-sig', newline='') as f:
-        filas = list(csv.DictReader(f, delimiter=';'))
+        filas = [r for r in csv.DictReader(f, delimiter=';') if (r.get('Suceso ID') or '').strip()]
+    for r in filas:
+        for nueva, vieja in COLUMNAS_NUEVAS.items():
+            if nueva in r and vieja not in r:
+                r[vieja] = r[nueva]
+    return filas
+
+
+def cargar(path, operadores, resto=False):
+    filas = leer_tabla(path)
     for r in filas:
         r['_fc'] = dt.datetime.strptime(r['Fecha Creacion'], '%d-%m-%y %H:%M:%S')
     ultimo = max(r['_fc'] for r in filas)  # hora del último hecho de toda la tabla (cuándo se exportó)

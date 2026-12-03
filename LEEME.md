@@ -65,6 +65,33 @@ Doble clic en **`abrir_tablero.bat`**: actualiza los datos con el CSV más nuevo
 
 Saca tablas por DJP, barrio, cuadrante, tipología, mes, semana, día u hora, con todos los criterios aplicados. Puede comparar contra otro período y exportar a Excel. Para ver todas las opciones: `python scripts/consultas.py -h`.
 
+## Actualizar la base con las "Tabla de Incidentes"
+
+Cuando no hay un export nuevo de la base completa, se suman las "Tabla de Incidentes" bajadas del SAE. Desde `scripts/`:
+
+```
+python actualizar_sae.py
+```
+
+Toma la `SAE - SAE (n).csv` más nueva de `fuentes/` y todas las `Tabla de Incidentes*.csv` de Descargas, y escribe `fuentes/SAE - SAE (n+1).csv` (la original no se toca; la nueva pasa a ser la que usan los informes). Pasa las columnas renombradas por el SAE en nov. 2026 a los nombres de la base (Barrio → Cuadricula, Cuadrante → Comisaria, Distrito → Comuna, Detenidos Totales → aprehendidos totales), arma `lat.long`, saca duplicados por Suceso ID (gana el archivo bajado más tarde) y agrega al final Medio de origen, los tiempos por etapa y el archivo de origen. Al terminar muestra qué días quedaron completos. Después correr `revisar_csv.py`.
+
+Primera actualización (03/12/2026): `SAE - SAE (2).csv`, histórica hasta el 15/10 + 11.904 sucesos del 16/10 al 02/12. Completos: 16/10 al 07/11, 12/11 y 30/11. Sin datos: 13 al 15/11 y 19 al 27/11. El resto, parcial (casi siempre solo 07 a 19 Hs).
+
+## Placas de zona para celular (ingresos, resultados y mapa de calor)
+
+Desde `scripts/`:
+
+```
+python placas_zona.py NORTE 2026-11-19 2026-12-02
+```
+
+Genera 3 placas de 1440×2560 en `Desktop\Direccion Monitoreo Cordobeses en Alerta\Hechos Zona <Zona> DD-MM al DD-MM-AAAA\`:
+- **Ingresos:** promedio semanal, medio de ingreso y top 10 de barrios.
+- **Resultados:** positivos, aprehendidos, motos, vehículos y armas secuestradas, y top 10 de tipificaciones.
+- **Mapa de calor.**
+
+Usa la "Tabla de Incidentes" más nueva de Descargas, o la que se indique con `--tabla`. Las motos y los autos se clasifican leyendo el relato. Hay que controlar esa clasificación en `Archivos para editar/revision.txt` y corregirla con `--motos`, `--autos`, `--bicis` o `--no-contar`. El paso a paso está en la skill personal `placas-zona`.
+
 ## Controlar un CSV nuevo
 
 Antes de usar un CSV nuevo, desde `scripts/`:
