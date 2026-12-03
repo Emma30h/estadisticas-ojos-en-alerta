@@ -85,13 +85,17 @@ def cargar(path, desde, hasta):
             vistos.add(g(x, 'Suceso ID'))
             comuna = g(x, 'Comuna').replace('DISTRITO', '').strip()
             cuad = g(x, 'Cuadricula')
-            djp = sae.FUERA if not cuad or not comuna else comuna
-            if djp not in sae.DJP_INFORME and djp != sae.FUERA:
-                continue                      # mismo criterio que los informes
             try:
                 lat, lon = map(float, g(x, 'lat.long').split(','))
             except ValueError:
                 lat = lon = None
+            # mismo criterio que los informes: sin Comuna, el DJP sale del barrio o la coordenada (13/11/2026)
+            if not comuna:
+                djp = sae.ubicar_sin_comuna(g(x, 'Suceso ID').strip(), cuad.strip(), lat, lon)[0]
+            else:
+                djp = sae.FUERA if not cuad else comuna
+            if djp not in sae.DJP_INFORME and djp != sae.FUERA:
+                continue
             en_kml = cob.barrio_en(lat, lon) if lat is not None else None
             # Barrio: los 6 barrios sin cuadrícula propia van por coordenada; el resto por la cuadrícula del sistema
             if en_kml and en_kml[0] in por_coord:

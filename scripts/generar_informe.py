@@ -18,6 +18,7 @@ import math
 import os
 import subprocess
 import sys
+from collections import Counter
 
 import sae
 
@@ -207,7 +208,8 @@ def grafico_djp(por_djp, djps=None):
     Con `djps` (informe de una zona) solo se dibujan esos DJP, repartidos a lo ancho, y sin "Fuera de Cuadrante"."""
     cats = sorted(sae.DJP_INFORME, key=str) + [sae.FUERA] if djps is None else list(djps)
     paso = 39.29 if djps is None else 864.0 / len(cats)
-    base = 522.0 if djps is None else 511.5  # en una zona las columnas apoyan sobre la línea gris
+    # Las columnas apoyan sobre la línea gris, nunca la pasan (pedido de la usuaria: si no, se mezclan con las etiquetas)
+    base = 511.5
     mx = max(por_djp[c][0] for c in cats) or 1
     k = 179.1 / math.log10(mx + 1)
     out, rot = [], []
@@ -231,7 +233,9 @@ def grafico_djp(por_djp, djps=None):
             out.append(R(cx - bw / 2, top, bw, 13.5, '#ffffff', 'border-radius:1.5pt;'))
             out.append(T(cx, top + 0.3, 10.5, txt, '#000000', 'middle'))
         etiqueta = 'FUER…' if c == sae.FUERA else c
-        if djps is None:
+        if djps is None and c == sae.FUERA:
+            pass  # ya lleva el texto "Fuera de Cuadrante" debajo; la etiqueta inclinada se le encimaba
+        elif djps is None:
             ax, ay = xa + 13.05 + 3.32, 524.74
             rot.append(f'<text x="{ax:.2f}" y="{ay:.2f}" text-anchor="end" transform="rotate(-30 {ax:.2f} {ay:.2f})">{esc(etiqueta)}</text>')
         else:  # pocas columnas: etiqueta horizontal y legible, centrada bajo el par
@@ -383,6 +387,139 @@ def pagina_placa(ind, periodo):
     return ''.join(o)
 
 
+# ---------------------------------------------------------------- placa Multiagencia 911
+
+TURQUESA = '#00f5d4'
+
+
+def sin_comuna_ubicados(sucesos):
+    """Sucesos que el SAE dejó sin Comuna y dónde se ubicaron (sae.ubicar_sin_comuna), para el resumen."""
+    return [f"{s['id']} → {'Fuera de Cuadrante' if s['djp'] == sae.FUERA else 'DJP ' + s['djp']} ({s['ubicado']})"
+            for s in sucesos if s['ubicado']]
+
+
+def indicadores_911(sucesos):
+    """Sucesos con Origen "Derivado 911": totales, zona, DJP, día, hora y tipologías (todas, ordenadas)."""
+    pos = [s for s in sucesos if s['positivo']]
+    orden = lambda c: sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))
+    djp = Counter('DJP - FUER…' if s['djp'] == sae.FUERA else f"DJP - {s['djp']}" for s in sucesos)
+    dias = Counter(s['fecha'].weekday() for s in sucesos)
+    horas = Counter(s['fecha'].hour for s in sucesos)
+    return {
+        'alertas': len(sucesos), 'positivos': len(pos),
+        'zonas': orden(Counter(s['zona'] for s in sucesos)),
+        'djp': sorted(djp.items(), key=lambda kv: (-kv[1], kv[0] == 'DJP - FUER…',
+                                                   int(kv[0][6:]) if kv[0][6:].isdigit() else 99)),
+        'sin_comuna': sin_comuna_ubicados(sucesos),
+        'dias': [(DIAS[i], dias[d]) for i, d in enumerate([6, 0, 1, 2, 3, 4, 5])],
+        'horas': [horas[h] for h in range(24)],
+        'tipo_alertas': orden(Counter(s['tipo'] for s in sucesos)),
+        'tipo_positivos': orden(Counter(s['tipo'] for s in pos)),
+    }
+
+
+def _tabla_911(items, x0, x_col, x1, top, bottom, color):
+    """Tabla de tipologías de Looker: filas que crecen con el texto, una sí y una no sombreada, número y barra."""
+    if not items:
+        return ''
+    mx = max(v for _, v in items)
+    bar_max = 3.7 * len(str(mx)) - 1.4
+    bar_ini = x1 - 6 - bar_max
+    filas = []
+    for i, (nombre, v) in enumerate(items):
+        fondo = 'background:#202020;' if i % 2 == 0 else ''
+        filas.append(
+            f'<div class="f911" style="{fondo}"><div class="nom" style="margin-left:6pt;width:{x_col - x0 - 12:.2f}pt">{esc(nombre)}</div>'
+            f'<div class="num" style="right:{x1 - bar_ini + 1.5:.2f}pt">{v}</div>'
+            f'<div class="bar" style="left:{bar_ini - x0:.2f}pt;width:{max(0.7, bar_max * v / mx):.2f}pt;background:{color}"></div></div>')
+    return (f'<div class="t911" style="left:{x0}pt;top:{top}pt;width:{x1 - x0:.2f}pt;height:{bottom - top:.2f}pt">'
+            + ''.join(filas) + '</div>')
+
+
+def pagina_911(ind, periodo):
+    o = ['<div class="page placa"><img class="bg" src="fondo_911.png">']
+    o.append(T(157.5, 47.8, 13.5, periodo))
+    o.append(T(333.0, 49.6, 13.5, '▾', extra='transform:scaleX(1.4);'))
+    o.append(T(161.25, 108.3, 27, miles(ind['alertas']), anchor='middle'))
+    o.append(T(810.0, 108.3, 27, miles(ind['positivos']), anchor='middle'))
+
+    # Alertas por zona: columnas, la más alta llena el panel
+    zonas = ind['zonas'][:5]
+    mx = max([v for _, v in zonas] or [1])
+    for i, (zona, v) in enumerate(zonas):
+        cx = 381.4 + 66.3 * i
+        h = 36.7 * v / mx
+        top = 118.5 - h
+        o.append(R(cx - 22.1, top, 44.2, max(h, 0.4), TURQUESA))
+        if h >= 14:
+            o.append(R(cx - 0.375, top, 0.75, 1.4, '#999999'))
+            o.append(T(cx, top + 0.2, 10.5, miles(v), '#404040', 'middle'))
+        else:
+            o.append(R(cx - 0.375, top - 9, 0.75, 9, '#999999'))
+            o.append(T(cx, top - 20.8, 10.5, miles(v), TURQUESA, 'middle'))
+        partes = zona.split('/') if zona else []
+        for j, parte in enumerate(partes):
+            o.append(T(cx, 122.4 + 11.3 * j, 9.75, parte + ('/' if j < len(partes) - 1 else ''), '#f3f3f3', 'middle'))
+    o.append(R(336.8, 118.55, 354.0, 0.75, '#b8b8b8'))
+
+    # DJP: barras horizontales ordenadas de mayor a menor
+    djp = ind['djp']
+    n = len(djp) or 1
+    paso = 384.0 / (n + 0.615)
+    alto = min(6.8, 0.436 * paso)
+    esc_ = 129.7 / nice_max(max([v for _, v in djp] or [1]))
+    o.append(R(372.75, 179.2, 0.75, 384.0, '#b8b8b8'))
+    for i, (nombre, v) in enumerate(djp):
+        cy = 179.2 + paso * (0.83 + i)
+        w = v * esc_
+        fin = 373.5 + w
+        o.append(T(371.6, cy - 5.85, 9, nombre, '#f3f3f3', 'end'))
+        o.append(R(373.5, cy - alto / 2, max(w, 0.6), alto, TURQUESA))
+        ancho_txt = 5.0 * len(str(v))
+        if fin + 9 + ancho_txt <= 503.2:
+            o.append(R(fin, cy - 0.375, 9, 0.75, '#999999'))
+            o.append(T(fin + 9, cy - 5.15, 9, v, TURQUESA))
+        else:
+            o.append(R(fin - 9, cy - 0.375, 9, 0.75, '#999999'))
+            o.append(T(fin - 9, cy - 5.15, 9, v, TURQUESA, 'end'))
+
+    # Día crítico: domingo a sábado
+    dmx = max([v for _, v in ind['dias']] or [1]) or 1
+    o.append(R(585.75, 180.0, 0.75, 136.5, '#b8b8b8'))
+    for i, (dia, v) in enumerate(ind['dias']):
+        cy = 196.1 + 17.42 * i
+        w = 98.3 * v / (dmx * 1.24)
+        o.append(R(586.1, cy - 0.5, 98.3, 0.38, '#b8b8b8'))
+        o.append(T(579.8, cy - 6.9, 11.25, dia, '#f3f3f3', 'end'))
+        o.append(R(586.5, cy - 1.5, max(w, 0.4), 3, TURQUESA))
+        ancho_txt = 5.85 * len(str(v))
+        if 586.5 + w + 1.5 + ancho_txt <= 684.4:
+            o.append(T(586.5 + w + 1.5, cy - 6.5, 10.5, v, '#f3f3f3'))
+        else:
+            o.append(T(586.5 + w - 1.5, cy - 6.5, 10.5, v, '#f3f3f3', 'end'))
+
+    # Horario crítico: 0 a 23 Hs
+    hmx = max(ind['horas']) or 1
+    o.append(R(546.0, 357.8, 0.75, 213.7, '#f2f2f2'))
+    for h, v in enumerate(ind['horas']):
+        cy = 365.45 + 8.63 * h
+        w = 152.6 * v / (hmx * 1.255)
+        o.append(R(546.8, cy - 1.15, max(w, 0.4), 2.3, TURQUESA))
+        o.append(T(546.8 + w + 1.5, cy - 5.25, 8.25, v))
+        if h % 2 == 0:
+            o.append(T(540.9, cy - 5.65, 9, h, '#efefef', 'end'))
+
+    o.append(_tabla_911(ind['tipo_alertas'], 10.5, 240.8, 286.5, 180.0, 577.0, TURQUESA))
+    o.append(_tabla_911(ind['tipo_positivos'], 716.2, 885.8, 921.8, 179.2, 577.0, '#28ff00'))
+    # Las filas que no entran enteras en el panel no se muestran (en Looker quedan para la página siguiente)
+    o.append('<script>document.querySelectorAll(".t911").forEach(function (t) { var b = t.getBoundingClientRect().bottom;'
+             ' t.querySelectorAll(".f911").forEach(function (f) { if (f.getBoundingClientRect().bottom > b + 1) f.style.visibility = "hidden"; }); });</script>')
+    o.append(R(-0.8, 584.2, 931.5, 16.6, '#241b1b', 'z-index:4;'))
+    o.append(T(902.4, 586.7, 10.5, '* FUENTE DE INFORMACION: SAE', anchor='end', extra='z-index:5;'))
+    o.append('</div>')
+    return ''.join(o)
+
+
 # ---------------------------------------------------------------- HTML y PDF
 
 CSS = """
@@ -404,6 +541,11 @@ html, body { margin: 0; padding: 0; background: #111; }
 .fila .nom { width: 176pt; white-space: normal; }
 .fila .num { position: absolute; right: 23pt; top: 0; }
 .fila .bar { position: absolute; left: 216pt; top: 0.08pt; height: 9pt; background: #39ff14; }
+.t911 { position: absolute; z-index: 3; overflow: hidden; font-family: Arial; font-size: 9pt; color: #cccccc; }
+.f911 { position: relative; line-height: 9pt; padding: 5.92pt 0 6.83pt 0; }
+.f911 .nom { white-space: normal; }
+.f911 .num { position: absolute; top: 5.92pt; }
+.f911 .bar { position: absolute; top: 6pt; height: 9pt; }
 """
 
 JS = """
@@ -537,12 +679,12 @@ def resolver_periodo(tipo, desde, hasta):
     if desde and len(desde) == 7 and not hasta:
         y, m = map(int, desde.split('-'))
         return dt.date(y, m, 1), dt.date(y, m, calendar.monthrange(y, m)[1])
-    if tipo == 'semanal' and not desde:
+    if tipo in ('semanal', 'placa911') and not desde:
         # Semana de viernes a jueves (como los modelos): la última ya cerrada
         hoy = dt.date.today()
         d2 = hoy - dt.timedelta(days=(hoy.weekday() - 3) % 7 or 7)
         return d2 - dt.timedelta(days=6), d2
-    if tipo == 'semanal' and desde and not hasta:
+    if tipo in ('semanal', 'placa911') and desde and not hasta:
         d2 = dt.date.fromisoformat(desde)
         return d2 - dt.timedelta(days=6), d2
     if not (desde and hasta):
@@ -556,6 +698,8 @@ def nombre_archivo(tipo, d1, d2):
     mes_completo = d1.day == 1 and d2 == dt.date(d1.year, d1.month, calendar.monthrange(d1.year, d1.month)[1])
     if tipo == 'placa':
         return 'Placa numerica mensual (SAE) ' + (MESES[d1.month] if mes_completo else f'{d1:%d-%m-%y} AL {d2:%d-%m-%y}')
+    if tipo == 'placa911':
+        return f'Inf. semanal (SAE - Multiagencia 911) {d1:%d-%m} al {d2:%d-%m}'
     if tipo == 'mensual' and mes_completo:
         return f'INFORME MENSUAL(SAE) {MESES[d1.month]}'
     return f'INFORME {tipo.upper()}(SAE) {d1.day}-{d1.month} AL {d2.day}-{d2.month}'
@@ -569,10 +713,10 @@ def verificar_pdf(pdf_path, tipo, esperadas=None):
         return []
     d = pymupdf.open(pdf_path)
     avisos = []
-    esperadas = esperadas or (1 if tipo == 'placa' else 24)
+    esperadas = esperadas or (1 if tipo in ('placa', 'placa911') else 24)
     if d.page_count != esperadas:
         avisos.append(f'El PDF tiene {d.page_count} páginas (se esperaban {esperadas}).')
-    if tipo != 'placa':
+    if tipo not in ('placa', 'placa911'):
         sin_mapa = [i + 1 for i in range(1, d.page_count) if not any(x['width'] > 2000 for x in d[i].get_image_info())]
         if sin_mapa:
             avisos.append(f'Páginas sin mapa: {sin_mapa}. Volver a generar (puede ser un corte de internet).')
@@ -586,9 +730,40 @@ def sin_cuad_dentro(fuera):
     return sum(1 for s in fuera if cob.cubierto(s['lat'], s['lon'], s['fecha'].date()))
 
 
+def placa_911(csv_path, d1, d2, f_min, f_max, avisos, corregir):
+    """Placa semanal "Multiagencia 911": sucesos con Origen "Derivado 911", todas las Comunas."""
+    todos = sae.cargar(csv_path, d1, d2, corregir_texto=corregir, todos=True)
+    suc = [s for s in todos if s['origen'] == 'Derivado 911']
+    if not any(s['origen'] for s in todos):
+        sys.exit('El CSV no trae la columna "Origen" cargada: no se pueden separar los sucesos del 911.')
+    if not suc:
+        sys.exit(f'No hay sucesos con Origen "Derivado 911" entre {d1} y {d2}.')
+    ind = indicadores_911(suc)
+    sin_zona = sum(1 for s in suc if not s['zona'])
+    if sin_zona:
+        avisos.append(f'{sin_zona} sucesos del 911 sin Zona: van en la columna sin nombre.')
+    os.makedirs(SALIDA, exist_ok=True)
+    nombre = nombre_archivo('placa911', d1, d2)
+    html_path = os.path.abspath(os.path.join(PLANT, '_placa911.html'))
+    with open(html_path, 'w', encoding='utf-8') as f:
+        f.write(armar_html([pagina_911(ind, periodo_looker(d1, d2))], nombre))
+    pdf_path = os.path.abspath(os.path.join(SALIDA, nombre + '.pdf'))
+    a_pdf(html_path, pdf_path, 930, 600)
+    avisos += verificar_pdf(pdf_path, 'placa911')
+    print(json.dumps({
+        'tipo': 'placa911', 'periodo': f'{d1:%d/%m/%Y} al {d2:%d/%m/%Y}', 'csv': csv_path,
+        'csv_cubre': f'{f_min:%d/%m/%Y} al {f_max:%d/%m/%Y %H:%M}',
+        'alertas': ind['alertas'], 'positivos': ind['positivos'],
+        'zonas': dict(ind['zonas']), 'djp': dict(ind['djp']),
+        'sin_comuna_ubicados': ind['sin_comuna'],
+        'origenes_del_periodo': dict(Counter(s['origen'] or '(vacío)' for s in todos)),
+        'avisos': avisos, 'pdf': pdf_path,
+    }, ensure_ascii=False, indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('tipo', choices=['mensual', 'semanal', 'placa'])
+    ap.add_argument('tipo', choices=['mensual', 'semanal', 'placa', 'placa911'])
     ap.add_argument('desde', nargs='?')
     ap.add_argument('hasta', nargs='?')
     ap.add_argument('--csv', help='CSV del SAE (por defecto el más nuevo de fuentes/ o Descargas)')
@@ -605,6 +780,9 @@ def main():
     if d1 < f_min.date():
         avisos.append(f'El CSV empieza el {f_min:%d/%m/%Y}: faltan datos desde el {d1:%d/%m/%Y}.')
 
+    if a.tipo == 'placa911':
+        placa_911(csv_path, d1, d2, f_min, f_max, avisos, not a.no_corregir)
+        return
     suc = sae.cargar(csv_path, d1, d2, corregir_texto=not a.no_corregir)
     if not suc:
         sys.exit(f'No hay sucesos entre {d1} y {d2} en {csv_path}.')
@@ -651,6 +829,7 @@ def main():
         'mayores_menores': [gen['mayores'], gen['menores']], 'secuestros': gen['secuestros'],
         'por_djp': {k: [len(v), sum(s['positivo'] for s in v)] for k, v in grupos.items()},
         'djp_sin_alertas': [k for k, v in grupos.items() if not v],
+        'sin_comuna_ubicados': sin_comuna_ubicados(suc),
         'sin_cuadricula_dentro_zona': sin_cuad_dentro(grupos[sae.FUERA]) if sae.FUERA in grupos else None,
         'fuera_de_cuadrante_con_comuna_de_la_zona(excluidos)': fuera_zona,
         'avisos': avisos, 'pdf': pdf_path,

@@ -52,6 +52,20 @@ Archivos de referencia (leelos solo si hace falta):
    ```
    Usá `PYTHONIOENCODING=utf-8` y un timeout amplio (≥ 10 min). Si `node_modules` no existe, correr `npm install` en `scripts/`.
 
+   **Placas semanales** (pedido desde nov. 2026; modelos: "Inf. Numerico semanal (SAE) 30-10 al 05-11" e "Inf. semanal (SAE - Multiagencia 911) 30-10 al 05-11", tableros de Looker):
+   ```
+   python generar_informe.py placa     2026-11-06 2026-11-12   # numérica: misma placa que la mensual, con el rango
+   python generar_informe.py placa911  2026-11-06 2026-11-12   # Multiagencia 911 (sin fechas: última semana viernes→jueves)
+   ```
+   - La del 911 son los sucesos con **`Origen = "Derivado 911"`** (columna nueva del CSV; el resto es "Garden"). Incluye todas las Comunas (también 1, 16 y 18).
+     Zona = columna `Zona` del CSV (vacía → columna sin nombre). DJP = Comuna; con Comuna y sin Cuadrícula → "DJP - FUER…".
+     **Sin Comuna nunca queda una barra sin nombre** (Looker sí la dejaba; la usuaria, 13/11/2026: "siempre hay que ubicarlos en una DJP"):
+     el DJP sale de `ubicaciones_manuales.json` → barrio de la Cuadrícula (equivalencias) → barrio por coordenada (KML); si nada alcanza, Fuera de Cuadrante.
+     El resumen JSON los lista en `sin_comuna_ubicados`: mencionalos en una línea (12/11/2026: 11 hechos de Cuadrante 2 → DJP 24 y 23).
+     Verificada contra el modelo del 30/10–05/11: 772 alertas, 21 positivos, zonas y DJP iguales (salvo ese caso: 113607 va a DJP 24).
+   - Fondo: `plantillas/fondo_911.png` (sacado del modelo). Como en el modelo, el valor de las barras de DJP más largas queda tapado por la barra.
+   - Si el CSV no trae `Origen` (exports anteriores a nov. 2026), el generador se detiene y lo avisa.
+
 4. **Revisar el resumen JSON que imprime antes de entregar.** Contiene `csv_cubre`, totales, `por_djp`, `djp_sin_alertas` y `avisos`.
    - Si hay avisos de que el CSV **no cubre el período** (p. ej. el mes aún no terminó o el export es viejo), decíselo claro:
      el informe saldría incompleto. Preguntá si quiere que lo genere igual o si baja un CSV nuevo.
@@ -102,7 +116,11 @@ si cambiás una regla en `sae.py` o `generar_informe.py`, replicala también en 
 
 - Alertas = sucesos con **Fecha Creacion** dentro del período; se descartan Suceso ID repetidos.
 - Positivos = `Resultado == "Positivo"`.
-- **DJP = columna `Comuna` del SAE** (no el barrio del catálogo). Sin `Cuadricula` → "FUERA DE CUADRANTE".
+- **DJP = columna `Comuna` del SAE** (no el barrio del catálogo). Con Comuna y sin `Cuadricula` → "FUERA DE CUADRANTE".
+  **Sin Comuna** (13/11/2026, la usuaria: "siempre hay que ubicarlos en una DJP"): `sae.ubicar_sin_comuna` → ubicación manual,
+  barrio de la Cuadrícula, o barrio por coordenada en el KML; solo si nada alcanza, Fuera de Cuadrante. Vale para informes, placas,
+  tablero y consultas. El resumen JSON los lista en `sin_comuna_ubicados` (semana 6–12/11/2026: 44, de ellos 30 a un DJP y 14 fuera de la cobertura).
+  Los informes viejos regenerados con el CSV nuevo pueden cambiar unas unidades por esto.
   Los DJP del informe son 2–15, 17, 19–24; las Comunas 1, 16 y 18 no se muestran ni suman en los totales (así lo hacía Looker).
 - Aprehendidos, mayores/menores y secuestros = sumas de sus columnas.
 - Placa: la lista "POSITIVOS" son las tipologías de los sucesos **con aprehendidos > 0** (no de los positivos).

@@ -59,8 +59,33 @@ def rango_fechas(path):
     return lo, hi
 
 
-def cargar(path, desde, hasta, corregir_texto=True):
-    """Devuelve los sucesos del período [desde, hasta] (fechas inclusive), sin IDs repetidos."""
+def ubicar_sin_comuna(sid, cuad, lat, lon):
+    """DJP de un suceso que el SAE dejó sin Comuna. La usuaria pidió (13/11/2026) que siempre queden en un DJP.
+    Mismo criterio que los mensajes de WhatsApp (27/10/2026): ubicación manual → barrio de la Cuadrícula
+    (catalogo/equivalencias_barrios.csv) → barrio por coordenada (KML de cobertura). Si nada alcanza, Fuera de Cuadrante.
+    Devuelve (djp, motivo)."""
+    import mensaje_whatsapp as mw
+    r = {'Suceso ID': sid, 'Cuadricula': cuad,
+         'Latitud': '' if lat is None else str(lat), 'Longitud': '' if lon is None else str(lon)}
+    m = mw.ubicacion_manual(r)
+    if m:
+        return m['djp'], 'ubicación manual'
+    if cuad:
+        d = mw.djp_del_barrio(cuad)
+        if d:
+            return d, f'barrio {cuad}'
+    if lat is not None:
+        b = mw.barrio_por_coordenada(r)
+        barrio = b and b[0].split(' · ', 1)[1]
+        d = barrio and mw.djp_del_barrio(barrio)
+        if d:
+            return d, f'coordenada en {barrio}'
+    return FUERA, 'sin barrio ni coordenada en la cobertura'
+
+
+def cargar(path, desde, hasta, corregir_texto=True, todos=False):
+    """Devuelve los sucesos del período [desde, hasta] (fechas inclusive), sin IDs repetidos.
+    Con `todos` incluye también las Comunas que los informes no muestran (1, 16, 18), como la placa del 911."""
     out, vistos = [], set()
     with open(path, encoding='utf-8', errors='replace', newline='') as f:
         r = csv.reader(f)
@@ -79,14 +104,21 @@ def cargar(path, desde, hasta, corregir_texto=True):
             vistos.add(sid)
             comuna = x[ix['Comuna']].replace('DISTRITO', '').strip()
             cuad = x[ix['Cuadricula']].strip()
-            djp = FUERA if not cuad or not comuna else comuna
             try:
                 lat, lon = map(float, x[ix['lat.long']].split(','))
             except ValueError:
                 lat = lon = None
+            ubicado = None
+            if not comuna:
+                djp, ubicado = ubicar_sin_comuna(sid.strip(), cuad, lat, lon)
+            else:
+                djp = FUERA if not cuad else comuna
             out.append({
-                'fecha': fc,
-                'djp': djp, 'comuna': comuna,
+                'fecha': fc, 'id': sid.strip(), 'cuadricula': cuad,
+                'djp': djp, 'comuna': comuna, 'ubicado': ubicado,
+                # Columnas que el SAE agregó en nov. 2026 (vacías en los CSV anteriores)
+                'origen': x[ix['Origen']].strip() if 'Origen' in ix else '',
+                'zona': x[ix['Zona']].strip() if 'Zona' in ix else '',
                 'positivo': x[ix['Resultado']].strip() == 'Positivo',
                 'tipo': _fix(x[ix['Tipo y Subtipo']].strip(), corregir_texto),
                 'lat': lat, 'lon': lon,
@@ -97,6 +129,8 @@ def cargar(path, desde, hasta, corregir_texto=True):
                 'femeninas': _num(x[ix['femeninas aprehendidas']]),
                 **{k: _num(x[ix[c]]) for k, c in SECUESTROS},
             })
+    if todos:
+        return out
     # Los informes solo muestran los DJP del programa y "Fuera de Cuadrante"
     return [s for s in out if s['djp'] in DJP_INFORME or s['djp'] == FUERA]
 
